@@ -16,9 +16,13 @@ Sub-tabs:
                         fault pattern, and meet the measurement traps
   6. Waveform Builder - five sine waves, overlaid or merged, with zoom, time
                         cursors, the spectrum of the sum and its statistics
+  7. Bearing Defect Lab - catalogue or geometry bearing, outer / inner / ball /
+                        cage defect, stages 1-4, waveform, spectrum and
+                        envelope with a movable filter band
 
 Orbit and Resonance share their physics with orbit_engine.py, Phase Survey
-with phase_engine.py and Waveform Builder with wave_engine.py.
+with phase_engine.py, Waveform Builder with wave_engine.py and the Bearing
+Defect Lab with bearing_engine.py.
 
 Navigation follows CM/DX: a card menu, tap to open a tool full screen, back
 returns to the menu.
@@ -53,6 +57,7 @@ import fault_engine
 import orbit_engine
 import phase_engine
 import wave_engine
+import bearing_engine
 from rotor_tab import (
     to_complex, to_clock_deg, clock_position,
     single_plane_correction,
@@ -4491,6 +4496,475 @@ class WaveformScreen(_ToolScreen):
         self.stat_note.text = wave_engine.stats_note(s)
 
 
+
+# =====================================================================
+# Bearing defect lab
+# =====================================================================
+C_BPFO = _rgb("blue")
+C_BPFI = _rgb("red")
+C_BALL = _rgb("green")
+C_FTF = _rgb("amber")
+C_RUN = _rgb("grey")
+DEFECT_COLOR = {"bpfo": C_BPFO, "bpfi": C_BPFI, "ball": C_BALL, "ftf": C_FTF}
+
+
+class BearingChart(_Plot):
+    """One chart for the lab: the acceleration waveform with the expected
+    impact spacing ticked along the top, or a spectrum (velocity,
+    acceleration or envelope) with the defect harmonics and sidebands
+    marked."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.data = None
+
+    def set_data(self, data):
+        self.data = data
+        self._redraw()
+
+    def _frame(self):
+        L, Rm, T, B = dp(40), dp(8), dp(22), dp(22)
+        x0, y0 = self.x + L, self.y + B
+        return x0, y0, self.width - L - Rm, self.height - B - T
+
+    def _redraw(self, *a):
+        self._reset()
+        d = self.data
+        if d is None or self.width < dp(80) or self.height < dp(60):
+            return
+        x0, y0, pw, ph = self._frame()
+        muted = (*COLOR_TEXT_MUTED[:3], 1)
+        with self.canvas:
+            Color(*COLOR_PLOT_BG)
+            RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+        if d["kind"] == "wave":
+            self._wave(d, x0, y0, pw, ph, muted)
+        else:
+            self._spec(d, x0, y0, pw, ph, muted)
+
+    def _wave(self, d, x0, y0, pw, ph, muted):
+        x, fs, n = d["x"], d["fs"], d["n"]
+        mx = max(abs(v) for v in x[:n]) or 1.0
+        top = _nice_step(mx * 1.1, 2) * 2
+        top = max(top, mx * 1.05)
+        ym = y0 + ph / 2.0
+        Y = lambda v: ym + (v / top) * ph / 2.0
+        cols = max(2, int(pw))
+        with self.canvas:
+            Color(*COLOR_GRID_FAINT)
+            for k in (-1, 1):
+                Line(points=[x0, ym + k * ph / 4.0, x0 + pw, ym + k * ph / 4.0], width=1)
+            Color(*COLOR_GRID)
+            Line(points=[x0, ym, x0 + pw, ym], width=1)
+            # min/max per pixel column keeps short impacts visible
+            pts = []
+            for c in range(cols):
+                a = int(n * c / cols)
+                b = max(a + 1, int(n * (c + 1) / cols))
+                seg = x[a:b]
+                xx = x0 + pw * c / cols
+                pts.extend([xx, Y(max(seg)), xx, Y(min(seg))])
+            Color(*d["color"], 1)
+            Line(points=pts, width=1)
+            # expected impact spacing along the top
+            if d.get("period"):
+                Color(*d["color"], 0.9)
+                t, T = 0.0, n / fs
+                while t <= T:
+                    xx = x0 + pw * t / T
+                    Line(points=[xx, y0 + ph, xx, y0 + ph + dp(6)], width=1.2)
+                    t += d["period"]
+            if d.get("rev"):
+                Color(*C_RUN, 0.8)
+                t, T = 0.0, n / fs
+                while t <= T:
+                    xx = x0 + pw * t / T
+                    Line(points=[xx, y0, xx, y0 - dp(6)], width=1.2)
+                    t += d["rev"]
+        self._label("%.2g g" % top, x0 - dp(3), y0 + ph - dp(4), muted, 9, "right")
+        self._label("-%.2g" % top, x0 - dp(3), y0 + dp(4), muted, 9, "right")
+        T_ms = 1000.0 * n / fs
+        step = _nice_step(T_ms, 4)
+        t = 0.0
+        while t <= T_ms + 1e-9:
+            last = t + step > T_ms + 1e-9
+            self._label(("%g ms" % t) if last else ("%g" % t), x0 + pw * t / T_ms, self.y + dp(8),
+                        muted, 9, "right" if last and x0 + pw * t / T_ms > x0 + pw - dp(20) else "center")
+            t += step
+        if d.get("period"):
+            self._label(d["period_text"], x0, self.top - dp(9), (*d["color"], 1), 10, "left", True)
+
+    def _spec(self, d, x0, y0, pw, ph, muted):
+        mag, df, fmax = d["mag"], d["df"], d["fmax"]
+        nb = min(len(mag) - 1, int(fmax / df))
+        if nb < 2:
+            return
+        mx = max(mag[2:nb + 1]) or 1.0
+        top = _nice_step(mx * 1.15, 3) * 3
+        top = max(top, mx * 1.05)
+        X = lambda f: x0 + pw * f / fmax
+        Y = lambda v: y0 + ph * min(1.0, v / top)
+        with self.canvas:
+            Color(*COLOR_GRID_FAINT)
+            fstep = _nice_step(fmax, 5)
+            f = fstep
+            while f < fmax:
+                Line(points=[X(f), y0, X(f), y0 + ph], width=1)
+                f += fstep
+            # band of the envelope filter, when shown on an accel spectrum
+            if d.get("band"):
+                lo, hi = d["band"]
+                Color(*TH.soft(COLOR_ACCENT, 0.12))
+                Rectangle(pos=(X(lo), y0), size=(max(1, X(min(hi, fmax)) - X(lo)), ph))
+            Color(*COLOR_GRID)
+            Line(points=[x0, y0, x0 + pw, y0], width=1)
+            cols = {}
+            for k in range(1, nb + 1):
+                c = int(X(k * df))
+                if mag[k] > cols.get(c, -1.0):
+                    cols[c] = mag[k]
+            pts = []
+            for c in sorted(cols):
+                pts.extend([c, y0, c, Y(cols[c]), c, y0])
+            Color(*TH.TEXT_2)
+            if len(pts) >= 4:
+                Line(points=pts, width=1)
+        # markers: harmonics solid, sidebands short
+        used = []
+        for hz, label, color, kind in d.get("marks", []):
+            if hz <= 0 or hz > fmax:
+                continue
+            xx = X(hz)
+            with self.canvas:
+                if kind == "side":
+                    Color(*color, 0.55)
+                    Line(points=[xx, y0 + ph - dp(10), xx, y0 + ph - dp(2)], width=1)
+                else:
+                    Color(*color, 0.85)
+                    Line(points=[xx, y0, xx, y0 + ph], width=1, dash_length=dp(3), dash_offset=dp(3))
+                    Triangle(points=[xx - dp(4), y0 + ph + dp(7), xx + dp(4), y0 + ph + dp(7), xx, y0 + ph])
+            if label and not any(abs(xx - u) < dp(34) for u in used):
+                used.append(xx)
+                self._label(label, xx, y0 + ph + dp(13), (*color, 1), 9, bold=True)
+        self._label(d["unit"], x0 - dp(3), y0 + ph - dp(4), muted, 9, "right")
+        self._label(_sig(top, 2), x0 - dp(3), y0 + ph - dp(16), muted, 9, "right")
+        self._label("0", x0 - dp(3), y0 + dp(4), muted, 9, "right")
+        fstep = _nice_step(fmax, 4)
+        f = 0.0
+        while f <= fmax + 1e-9:
+            last = f > fmax * 0.95
+            anc = "right" if last else ("left" if f == 0 else "center")
+            self._label(("%g Hz" % f) if last else ("%g" % f), X(f), self.y + dp(8), muted, 9, anc)
+            f += fstep
+
+
+class BearingLabScreen(_ToolScreen):
+    """A rolling element bearing with a local defect: choose the bearing,
+    the defect and its stage, then read the waveform, the spectrum and the
+    envelope spectrum the way an analyser shows them. Built on
+    bearing_engine.py; frequencies match the Bearing Freq tool."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.st = bearing_engine.Setup()
+        self.source = "catalog"
+        self.matches = []
+        self.bearing_name = "6205 (geometry)"
+        self.view = "env"
+        self.spec_unit = "vel"
+        self.A = None
+
+        # ---- bearing ----
+        self._head("BEARING")
+        box = self._card()
+        self.seg_src = Segment([("catalog", "Catalogue"), ("geometry", "Geometry")], "catalog",
+                               self._set_source)
+        box.add_widget(self.seg_src)
+        self.cat_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6))
+        self.cat_box.bind(minimum_height=self.cat_box.setter("height"))
+        row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        self.model_in = ModernInput(hint_text="Bearing number, e.g. 6205", text="6205",
+                                    accent=COLOR_ACCENT, mono=True)
+        self.model_in.ti.bind(on_text_validate=lambda *a: self._find())
+        row.add_widget(self.model_in)
+        b = RoundedButton("Find", COLOR_ACCENT, height=dp(48), outline=True)
+        b.size_hint_x = None
+        b.width = dp(96)
+        b.bind(on_release=lambda *a: self._find())
+        row.add_widget(b)
+        self.cat_box.add_widget(row)
+        self.ch_match = Choice("Match", [("0", "-")], "0", self._pick_match)
+        self.cat_box.add_widget(self.ch_match)
+        box.add_widget(self.cat_box)
+        self.geo_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2))
+        self.geo_box.bind(minimum_height=self.geo_box.setter("height"))
+        self.s_n = LazySlider("Rolling elements", 9, 5, 30, 1, "%.0f", self._geo_changed)
+        self.s_bd = LazySlider("Ball / roller diameter", 7.94, 2, 50, 0.02, "%.2f mm", self._geo_changed)
+        self.s_pd = LazySlider("Pitch diameter", 39.04, 10, 400, 0.1, "%.1f mm", self._geo_changed)
+        self.s_th = LazySlider("Contact angle", 0, 0, 40, 1, "%.0f deg", self._geo_changed)
+        for w in (self.s_n, self.s_bd, self.s_pd, self.s_th):
+            self.geo_box.add_widget(w)
+        self.s_rpm = LazySlider("Shaft speed", 1480, 300, 3600, 10, "%.0f rpm", self._changed)
+        box.add_widget(self.s_rpm)
+        self.freq_lbl = self._text(box, 12, mono=True)
+        self.freq_note = self._text(box, 11, color=TH.TEXT_3)
+
+        # ---- fault ----
+        self._head("DEFECT")
+        box = self._card()
+        self.seg_def = Segment([("bpfo", "Outer"), ("bpfi", "Inner"), ("ball", "Ball"), ("ftf", "Cage")],
+                               "bpfo", self._set_defect, "Where the damage is")
+        box.add_widget(self.seg_def)
+        self.seg_stage = Segment([("1", "Stage 1"), ("2", "Stage 2"), ("3", "Stage 3"), ("4", "Stage 4")],
+                                 "2", self._set_stage, "How far it has gone")
+        box.add_widget(self.seg_stage)
+        self.stage_lbl = self._text(box, 12, color=TH.TEXT_2)
+        self.s_fr = LazySlider("Bearing / housing natural frequency", 3000, 1500, 4500, 50, "%.0f Hz",
+                               self._changed)
+        box.add_widget(self.s_fr)
+
+        # ---- what the analyser shows ----
+        self._head("WHAT THE ANALYSER SHOWS")
+        self.seg_view = Segment([("wave", "Waveform"), ("spec", "Spectrum"), ("env", "Envelope")],
+                                "env", self._set_view)
+        self.col.add_widget(self.seg_view)
+        self.opt_holder = BoxLayout(orientation="vertical", size_hint_y=None)
+        self.opt_holder.bind(minimum_height=self.opt_holder.setter("height"))
+        self.col.add_widget(self.opt_holder)
+        self.seg_unit = Segment([("vel", "Velocity 0-1 kHz"), ("acc", "Acceleration 0-5 kHz")],
+                                "vel", self._set_unit)
+        self.seg_band = Segment([(k, t) for k, t in bearing_engine.BANDS], "on", self._set_band,
+                                "Envelope filter band")
+        self.chart_meta = self._meta()
+        self.chart = BearingChart(size_hint_y=None, height=dp(250))
+        self.col.add_widget(self.chart)
+        box = self._card()
+        self.chart_note = self._text(box, 12, color=TH.TEXT_2)
+
+        # ---- readings ----
+        self._head("READINGS")
+        box = self._card()
+        self.read_lbl = self._text(box, 13, mono=True)
+        self.read_note = self._text(box, 11, color=TH.TEXT_3)
+
+        # ---- guide ----
+        self._head("READING THE EVIDENCE")
+        box = self._card()
+        self.g_name = self._text(box, 15)
+        self.g_body = self._text(box, 12, color=TH.TEXT_2)
+
+        self._set_source("catalog", first=True)
+
+    # -- controls -------------------------------------------------------
+    def _set_source(self, k, first=False):
+        self.source = k
+        self.seg_src.set_value(k)
+        for w in (self.cat_box, self.geo_box):
+            if w.parent is not None:
+                w.parent.remove_widget(w)
+        parent = self.seg_src.parent
+        idx = parent.children.index(self.seg_src)
+        parent.add_widget(self.cat_box if k == "catalog" else self.geo_box, index=idx)
+        if k == "catalog":
+            self._find(quiet=not first)
+        else:
+            self._geo_changed()
+
+    def _find(self, quiet=False):
+        self.matches = bearing_engine.find_bearing(self.model_in.text or "")
+        if not self.matches:
+            self.ch_match.set_options([("0", "No match - try the base number, e.g. 6205")], "0")
+            self.freq_note.text = ("[color=%s]No bearing in the catalogue matches \"%s\". Try the "
+                                   "base number without suffixes, or switch to Geometry.[/color]"
+                                   % (TH.ALERT_HEX, self.model_in.text))
+            return
+        opts = [(str(i), "%s  %s" % (r[0], brand)) for i, (brand, r) in enumerate(self.matches)]
+        self.ch_match.set_options(opts, "0")
+        self._pick_match("0")
+
+    def _pick_match(self, k):
+        if not self.matches:
+            return
+        brand, row = self.matches[int(k)]
+        self.st.orders = bearing_engine.catalog_orders(row)
+        self.bearing_name = "%s %s" % (brand, row[0])
+        self._changed()
+
+    def _geo_changed(self, *a):
+        n, bd, pd, th = self.s_n.value, self.s_bd.value, self.s_pd.value, self.s_th.value
+        if bd >= pd * 0.6:
+            self.freq_note.text = ("[color=%s]Ball diameter must be well below the pitch "
+                                   "diameter.[/color]" % TH.ALERT_HEX)
+            return
+        self.st.orders = bearing_engine.geometry_orders(int(round(n)), bd, pd, th)
+        self.bearing_name = "geometry %d x %.2f mm on %.1f mm" % (int(round(n)), bd, pd)
+        self._changed()
+
+    def _set_defect(self, k):
+        self.st.defect = k
+        self._changed()
+
+    def _set_stage(self, k):
+        self.st.stage = int(k)
+        self._changed()
+
+    def _set_view(self, k):
+        self.view = k
+        self._show()
+
+    def _set_unit(self, k):
+        self.spec_unit = k
+        self._show()
+
+    def _set_band(self, k):
+        self.st.band = k
+        self._changed()
+
+    # -- compute and show -------------------------------------------------
+    def _recompute(self, *a):
+        self._pending = None
+        self.st.rpm = float(self.s_rpm.value)
+        self.st.fr = float(self.s_fr.value)
+        try:
+            self.A = bearing_engine.analyse(self.st)
+        except Exception as e:                       # never leave a blank screen
+            self.chart_note.text = "[color=%s]Could not compute: %s[/color]" % (TH.DANGER_HEX, e)
+            return
+        self._show()
+
+    def _marks(self, harmonics=5):
+        A, st = self.A, self.st
+        col = DEFECT_COLOR[st.defect]
+        marks = [(A["f1"], "1X", C_RUN, "line")]
+        for h in range(1, harmonics + 1):
+            hz = h * A["fd"]
+            marks.append((hz, A["line"] if h == 1 else "%dx" % h, col, "line"))
+            if A["fm"] > 0:
+                for s in (-1, 1):
+                    marks.append((hz + s * A["fm"], "", col, "side"))
+        return marks
+
+    def _show(self):
+        A, st = self.A, self.st
+        if A is None:
+            return
+        o, f1 = st.orders, A["f1"]
+        col = DEFECT_COLOR[st.defect]
+        # frequency table
+        rows = bearing_engine.frequency_table(o, st.rpm)
+        lines = ["%-6s %-17s %7s %9s" % ("", "", "x RPM", "Hz")]
+        for name, desc, order, hz, cpm in rows:
+            lines.append("%-6s %-17s %7.3f %9.2f" % (name, desc, order, hz))
+        self.freq_lbl.text = "\n".join(lines)
+        note = "%s - %d rolling elements." % (self.bearing_name, o["n"])
+        if o.get("bsf_catalogue"):
+            note += (" The catalogue's BSF column (%.3f) is about 2 x BSF, the ball-defect rate; "
+                     "BSF here is worked out from the catalogue's FTF." % o["bsf_catalogue"])
+        self.freq_note.text = note
+        self.stage_lbl.text = "[b]%s[/b] - %s" % bearing_engine.STAGES[st.stage]
+
+        # options row for the view
+        self.opt_holder.clear_widgets()
+        if self.view == "spec":
+            self.opt_holder.add_widget(self.seg_unit)
+        elif self.view == "env":
+            self.opt_holder.add_widget(self.seg_band)
+
+        name = bearing_engine.DEFECT_NAME[st.defect]
+        if self.view == "wave":
+            n = min(len(A["x"]), int(bearing_engine.FS * max(3.0 / f1, 8.0 / max(A["fd"], 1e-6))))
+            n = min(n, len(A["x"]))
+            period = 1.0 / A["fd"] if A["fd"] > 0 else None
+            self.chart.set_data({"kind": "wave", "x": A["x"], "fs": bearing_engine.FS, "n": n,
+                                 "color": col, "period": period, "rev": 1.0 / f1,
+                                 "period_text": ("expected impact spacing 1/%s = %.1f ms"
+                                                 % (A["line"], 1000.0 * period)) if period else ""})
+            self.chart_meta.text = ("Acceleration (g) on the bearing housing, %.0f ms. Coloured ticks "
+                                    "on top: when the defect should be struck. Grey ticks below: "
+                                    "one shaft revolution." % (1000.0 * n / bearing_engine.FS))
+            self.chart_note.text = self._wave_note()
+        elif self.view == "spec":
+            if self.spec_unit == "vel":
+                self.chart.set_data({"kind": "spec", "mag": A["vel"], "df": A["df"], "fmax": 1000.0,
+                                     "unit": "mm/s", "marks": self._marks()})
+                self.chart_meta.text = ("Velocity spectrum, 0-1000 Hz, mm/s peak - the everyday "
+                                        "route survey view. Dashed: %s harmonics; short ticks: "
+                                        "sidebands." % A["line"])
+            else:
+                self.chart.set_data({"kind": "spec", "mag": A["acc"], "df": A["df"], "fmax": 5000.0,
+                                     "unit": "g", "marks": [(A["ring"], "ringing", col, "line")],
+                                     "band": A["band"]})
+                self.chart_meta.text = ("Acceleration spectrum, 0-5 kHz, g peak. The shaded band is "
+                                        "where the envelope filter currently sits.")
+            self.chart_note.text = self._spec_note()
+        else:
+            fmax = min(1500.0, max(200.0, 5.6 * A["fd"] + 2 * A["fm"]))
+            fmax = _nice_step(fmax, 1) if fmax > 0 else 500.0
+            self.chart.set_data({"kind": "spec", "mag": A["env"], "df": A["df"], "fmax": fmax,
+                                 "unit": "gE", "marks": self._marks()})
+            lo, hi = A["band"]
+            self.chart_meta.text = ("Envelope spectrum (filter %.0f-%.0f Hz), gE. Dashed: %s and "
+                                    "harmonics; short ticks: %s sidebands." %
+                                    (lo, hi, A["line"],
+                                     "1X" if st.defect == "bpfi" else ("FTF" if st.defect == "ball" else "no")))
+            self.chart_note.text = self._env_note()
+
+        s = A["stats"]
+        ea, ef = A["env_at_defect"]
+        self.read_lbl.text = (
+            "Overall velocity  %6.2f mm/s RMS\n"
+            "Accel peak        %6.2f g\n"
+            "Accel RMS         %6.3f g\n"
+            "Crest factor      %6.1f\n"
+            "Kurtosis          %6.1f\n"
+            "Envelope at %-5s %6.3f gE @ %.1f Hz"
+            % (s["vel_rms"], s["acc_pk"], s["acc_rms"], s["crest"], s["kurt"], A["line"], ea, ef))
+        self.read_note.text = ("Velocity: 10-1000 Hz. A sine has crest factor 1.4 and kurtosis 3; "
+                               "impacting pushes both up, and a smeared stage 4 defect brings them "
+                               "back down while the RMS keeps rising. The envelope peak sits a "
+                               "little off the calculated %.1f Hz because the rolling elements "
+                               "slip." % A["fd"])
+        g = bearing_engine.GUIDE[st.defect]
+        self.g_name.text = "[b]%s[/b]" % g[0]
+        self.g_body.text = g[1] + "\n\n" + "\n".join("  -  " + x for x in g[2])
+
+    def _wave_note(self):
+        st = self.st
+        if st.stage == 1:
+            return ("Stage 1: tiny high-frequency bursts on top of the running-speed sine - easy "
+                    "to miss in an ordinary waveform.")
+        if st.stage == 4:
+            return ("Stage 4: the impacts have smeared into a noisy, ragged signal. The neat impact "
+                    "train is gone - not because the bearing healed.")
+        if st.defect == "bpfi":
+            return "Impacts swell and fade once per revolution as the defect passes the load zone."
+        if st.defect == "ball":
+            return "Impacts at 2 x BSF, strongest when the cage carries the damaged ball through the load zone."
+        if st.defect == "ftf":
+            return "Irregular, low knocks: a cage problem rarely gives a clean impact train."
+        return "A steady train of impacts of about the same height: the defect sits still in the load zone."
+
+    def _spec_note(self):
+        st = self.st
+        if self.spec_unit == "acc":
+            return ("Each impact rings the bearing / housing natural frequency, so the energy shows "
+                    "as a hump around %.0f Hz rather than at the defect frequency itself. That hump "
+                    "is what the envelope filter must sit on." % self.A["ring"])
+        if st.stage <= 2:
+            return ("Nothing at %s in velocity yet - only running speed. This is why a velocity-only "
+                    "route misses early bearing damage. Look at the envelope." % self.A["line"])
+        if st.stage == 3:
+            return "%s and its harmonics now stand up in the velocity spectrum." % self.A["line"]
+        return ("Running speed harmonics and a raised noise floor dominate; the discrete defect lines "
+                "have shrunk. Late stage: plan the change.")
+
+    def _env_note(self):
+        note = bearing_engine.BAND_NOTE[self.st.band]
+        if self.st.stage == 1:
+            note += (" Stage 1 stress waves are very high frequency: try the High band to catch them.")
+        return note
+
+
 # the menu, in the CM/DX shape: a card per tool, tap to open it full screen,
 # back returns here
 MENU_SUBTITLE = "Interactive teaching tools"
@@ -4508,11 +4982,13 @@ MENU = [
      COLOR_ACCENT),
     ("waveform", "Waveform Builder", "Five waves, merged waveform, spectrum and statistics",
      COLOR_ACCENT),
+    ("bearing", "Bearing Defect Lab", "Outer, inner, ball, cage: stages, spectrum and envelope",
+     COLOR_ACCENT),
 ]
 
 # line icon for each card (theme.draw_icon names; an unknown name draws a dot)
 MENU_ICONS = {"balance": "rotor", "fault": "pulse", "orbit": "orbit", "resonance": "turbine",
-              "phase": "align", "waveform": "wave"}
+              "phase": "align", "waveform": "wave", "bearing": "bearing"}
 
 
 class MenuScreen(Screen):
@@ -4555,7 +5031,8 @@ class MenuScreen(Screen):
 
 
 SCREENS = {"balance": BalanceDemoScreen, "fault": FaultSignatureScreen, "orbit": OrbitScreen,
-           "resonance": ResonanceScreen, "phase": PhaseSurveyScreen, "waveform": WaveformScreen}
+           "resonance": ResonanceScreen, "phase": PhaseSurveyScreen, "waveform": WaveformScreen,
+           "bearing": BearingLabScreen}
 
 
 class RootWidget(BoxLayout):
