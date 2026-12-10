@@ -1,0 +1,6 @@
+# copied in from the repo root by the build, so the physics has one source
+bearing_engine.py
+fault_engine.py
+bearing_data.py
+build/
+__pycache__/

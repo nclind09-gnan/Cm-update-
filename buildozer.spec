@@ -5,6 +5,7 @@ package.domain = org.gnaneswar
 
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas
+source.exclude_dirs = flet_app, .github, bin, .buildozer
 version = 1.0
 
 requirements = python3,kivy

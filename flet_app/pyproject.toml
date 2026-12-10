@@ -1,0 +1,21 @@
+[project]
+name = "cmtoolkit-modern"
+version = "0.1.0"
+description = "CM Toolkit - modern interface pilot (Flet / Flutter)"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Gnaneswar" }]
+dependencies = ["flet==1.1.4"]
+
+[tool.flet]
+org = "com.gnaneswar"
+product = "CM Toolkit Modern"
+company = "Gnaneswar"
+copyright = "Built by Gnaneswar"
+
+[tool.flet.app]
+path = "."
+module = "main"
+
+[tool.flet.android]
+# no permissions needed: everything is computed on the phone
