@@ -9,6 +9,9 @@ on:
       - ".github/workflows/flet-build.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -50,3 +53,16 @@ jobs:
           name: cm-toolkit-modern-apk
           path: flet_app/build/apk/*.apk
           if-no-files-found: error
+
+      # a Releases page has a plain download link that works in a phone browser
+      - name: Put the APK on the Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: modern-pilot
+          name: CM Toolkit Modern (pilot)
+          prerelease: true
+          make_latest: false
+          body: |
+            Modern-interface trial of CM Toolkit (Flutter). Build ${{ github.run_number }} from ${{ github.ref_name }}.
+            Download the .apk below and install. It installs next to the main CM Toolkit app.
+          files: flet_app/build/apk/*.apk
