@@ -45,7 +45,7 @@ MUTED = T.TEXT_3
 CARD_SPECS = [
     ("cmdx", "CM/DX Diagnostics", "Fault wizard, spectrum, severity, report", T.ACCENTS["cmdx"], "pulse", "field"),
     ("rotor", "Rotor Balance", "Single & two plane, trial weight, split, trim", T.ACCENTS["rotor"], "rotor", "field"),
-    ("bearing", "Bearing Freq", "14,535 bearings - BPFO BPFI BSF FTF", T.ACCENTS["bearing"], "bearing", "field"),
+    ("bearing", "Bearing Freq", "36,542 bearings - BPFO BPFI BSF FTF", T.ACCENTS["bearing"], "bearing", "field"),
     ("laser", "Laser Align", "Foot corrections, soft foot, tolerances", T.ACCENTS["laser"], "align", "field"),
     ("basics", "Basics", "14 topics", T.ACCENTS["basics"], "book", "learn"),
     ("turbo", "Turbo", "32 insights", T.ACCENTS["turbo"], "turbine", "learn"),
