@@ -3622,7 +3622,7 @@ class RootWidget(BoxLayout):
 
     def __init__(self, **kw):
         super().__init__(orientation="vertical", **kw)
-        self.sm = ScreenManager(transition=SlideTransition(duration=0.15))
+        self.sm = T.NavManager()
         self.topics_screen = TopicListScreen(name="basics_topics", on_pick=self.open_topic)
         self.sub_screen = SubtopicListScreen(name="basics_subtopics", on_back=self.go_back_to_topics)
         self.sm.add_widget(self.topics_screen)

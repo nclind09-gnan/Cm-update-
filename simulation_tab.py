@@ -19,6 +19,8 @@ Sub-tabs:
   7. Bearing Defect Lab - catalogue or geometry bearing, outer / inner / ball /
                         cage defect, stages 1-4, waveform, spectrum and
                         envelope with a movable filter band
+  8. Mystery Machine  - a quiz: a hidden fault on a random machine, diagnosed
+                        from its waveform, spectrum and machine data
 
 Orbit and Resonance share their physics with orbit_engine.py, Phase Survey
 with phase_engine.py, Waveform Builder with wave_engine.py and the Bearing
@@ -706,7 +708,10 @@ class TraceChart(Widget):
         self.show_bands = True
         self.show_marks = True
         self.labels = []
-        self.bind(pos=self._redraw, size=self._redraw)
+        # a layout pass moves pos and size separately; redraw once per
+        # frame for both instead of twice
+        self._redraw_soon = Clock.create_trigger(lambda dt: self._redraw(), 0)
+        self.bind(pos=self._redraw_soon, size=self._redraw_soon)
 
     def set_data(self, res, xmax, show_bands=True, show_marks=True, xmin=0.0):
         self.res = res
@@ -1543,7 +1548,10 @@ class _Plot(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.labels = []
-        self.bind(pos=self._redraw, size=self._redraw)
+        # a layout pass moves pos and size separately; redraw once per
+        # frame for both instead of twice
+        self._redraw_soon = Clock.create_trigger(lambda dt: self._redraw(), 0)
+        self.bind(pos=self._redraw_soon, size=self._redraw_soon)
 
     def _reset(self):
         self.canvas.clear()
@@ -4967,6 +4975,247 @@ class BearingLabScreen(_ToolScreen):
 
 # the menu, in the CM/DX shape: a card per tool, tap to open it full screen,
 # back returns here
+class MysteryScreen(_ToolScreen):
+    """Mystery Machine: a quiz. The app builds a real signal for a fault it
+    keeps secret - with random speed, severity and machine details - and you
+    diagnose it from the waveform, the spectrum and the machine data, the
+    way you would on a route. Every signal comes from fault_engine, the same
+    physics as Fault Signature, so no two rounds are drawn alike."""
+
+    # faults that can be told apart from one waveform + spectrum + machine
+    # data. Left out on purpose: bent shaft, soft foot, eccentric sheave and
+    # sheave misalignment need phase, a bolt test or an axial / directional
+    # reading; oil whip needs a speed change; stage 1 bearing needs 40 kHz.
+    POOL = ["unbalance", "angmis", "parmis", "looseA", "looseB", "rub", "whirl",
+            "brg2", "brg3", "brg4", "gear", "gearcrack", "blade", "cav", "elec",
+            "rotorbar", "belt"]
+    # the answers a real analyst might mix it up with
+    CONFUSE = {
+        "unbalance": ["angmis", "parmis", "looseA", "elec"],
+        "angmis": ["unbalance", "parmis", "looseA"],
+        "parmis": ["angmis", "unbalance", "looseB", "elec"],
+        "looseA": ["looseB", "rub", "parmis"],
+        "looseB": ["looseA", "rub", "whirl"],
+        "rub": ["looseB", "looseA", "gearcrack"],
+        "whirl": ["belt", "looseB", "rub"],
+        "brg2": ["brg3", "brg4", "cav", "gearcrack"],
+        "brg3": ["brg2", "brg4", "gearcrack"],
+        "brg4": ["brg3", "cav", "looseB"],
+        "gear": ["gearcrack", "blade", "brg3"],
+        "gearcrack": ["gear", "brg3", "rub"],
+        "blade": ["gear", "looseA", "parmis"],
+        "cav": ["brg4", "brg2", "blade"],
+        "elec": ["parmis", "rotorbar", "unbalance"],
+        "rotorbar": ["elec", "unbalance", "belt"],
+        "belt": ["whirl", "looseB", "rotorbar"],
+    }
+    # signatures that live in acceleration rather than velocity
+    ACC = ("rub", "brg2", "brg3", "brg4", "gear", "gearcrack", "cav")
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        import random
+        self.rnd = random.Random()
+        self.st = fault_engine.Settings()
+        self.res = None
+        self.answer = None
+        self.done = False
+        self.score = 0
+        self.played = 0
+        self.streak = 0
+        self.last = None
+
+        # ---- score + machine card ----
+        self._head("THE MACHINE")
+        box = self._card()
+        self.score_lbl = self._text(box, 13, mono=True)
+        self.machine_lbl = self._text(box, 12, color=TH.TEXT_2)
+
+        # ---- evidence ----
+        self._head("WHAT THE ANALYSER SHOWS")
+        self.seg_unit = Segment([("vel", "Velocity"), ("acc", "Acceleration")], "vel", self._set_unit)
+        self.col.add_widget(self.seg_unit)
+        self.wave_meta = self._meta()
+        self.wave_chart = TraceChart("wave", size_hint_y=None, height=dp(170))
+        self.col.add_widget(self.wave_chart)
+        self.spec_meta = self._meta()
+        self.spec_chart = TraceChart("spec", size_hint_y=None, height=dp(190))
+        self.col.add_widget(self.spec_chart)
+        box = self._card()
+        self.read_lbl = self._text(box, 13, mono=True)
+
+        # ---- answer ----
+        self._head("WHAT IS WRONG WITH IT?")
+        self.opt_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8))
+        self.opt_box.bind(minimum_height=self.opt_box.setter("height"))
+        self.col.add_widget(self.opt_box)
+
+        # ---- verdict (shown after answering) ----
+        self.verdict = BoxLayout(orientation="vertical", size_hint_y=None, padding=dp(10),
+                                 spacing=dp(6))
+        with self.verdict.canvas.before:
+            self._v_col = Color(*COLOR_PANEL_BG)
+            self._v_bg = RoundedRectangle(radius=[dp(10)])
+        self.verdict.bind(pos=lambda w, v: setattr(self._v_bg, "pos", v),
+                          size=lambda w, v: setattr(self._v_bg, "size", v),
+                          minimum_height=self.verdict.setter("height"))
+        self.v_title = self._text(self.verdict, 16)
+        self.v_body = self._text(self.verdict, 12, color=TH.TEXT_2)
+        self.next_btn = RoundedButton("Next machine", COLOR_ACCENT)
+        self.next_btn.bind(on_release=lambda *a: self.new_round())
+
+        self.new_round()
+
+    # -- a round -------------------------------------------------------------
+    def new_round(self):
+        r = self.rnd
+        fid = r.choice([f for f in self.POOL if f != self.last])
+        self.last = fid
+        self.answer = fid
+        self.done = False
+        f = fault_engine.FAULT_BY_ID[fid]
+        st = fault_engine.Settings()
+        st.fault_id = fid
+        st.poles = r.choice([2, 4])
+        st.lf = 50.0
+        ns = 120.0 * st.lf / st.poles
+        st.rpm = float(int(ns * r.uniform(0.982, 0.993)))
+        if fid == "whirl":                          # journal bearings: a 2-pole drive
+            st.poles, st.rpm = 2, float(r.choice([2960, 2970, 2980]))
+        st.sev = round(r.uniform(5.5, 8.5), 1)
+        st.bearing = r.randrange(len(fault_engine.BEARINGS))
+        st.defect = r.choice(["bpfo", "bpfi", "bsf"])
+        st.teeth = r.choice([19, 23, 29, 31, 37])
+        st.blades = r.choice([5, 6, 7, 9])
+        st.sheave = float(r.choice([160, 200, 250]))
+        st.belt = float(r.choice([1250, 1500, 1800, 2000]))
+        st.fmax = float(f.get("fmax", 500))
+        st.lines = int(f.get("lines", 400))
+        st.wf_rev = float(f.get("wf_rev", 8))
+        st.unit = "acc" if fid in self.ACC else "vel"
+        st.mode = "spec"
+        self.st = st
+        self.seg_unit.set_value(st.unit)
+        self._show_machine()
+        self._build_options()
+        if self.verdict.parent is not None:
+            self.col.remove_widget(self.verdict)
+        if self.next_btn.parent is not None:
+            self.col.remove_widget(self.next_btn)
+        self._compute()
+        Clock.schedule_once(lambda dt: setattr(self.scroll, "scroll_y", 1), 0)
+
+    def _show_machine(self):
+        st = self.st
+        c = fault_engine.context(st)
+        b = fault_engine.BEARINGS[st.bearing]
+        o = c["brg_o"]
+        f1 = c["f1"]
+        acc = "%d / %d" % (self.score, self.played)
+        streak = ("   streak %d" % self.streak) if self.streak > 1 else ""
+        self.score_lbl.text = "[b]Score %s[/b]%s" % (acc, streak)
+        self.machine_lbl.text = (
+            "%d-pole motor on %.0f Hz supply, running at [b]%.0f rpm[/b] (1X = %.2f Hz).\n"
+            "Motor bearings: %s - BPFO %.2fX, BPFI %.2fX, BSF %.2fX, FTF %.2fX.\n"
+            "V-belt drive: %.0f mm sheave, %.0f mm belt (belt freq %.2f Hz).\n"
+            "Gearbox: %d-tooth pinion on this shaft (GMF %.0f Hz).\n"
+            "Pump: %d-vane impeller (vane pass %.0f Hz), plain journal bearings."
+            % (st.poles, st.lf, st.rpm, f1, b["id"], o["bpfo"], o["bpfi"], o["bsf"], o["ftf"],
+               st.sheave, st.belt, c["belt_hz"], st.teeth, st.teeth * f1, st.blades, st.blades * f1))
+
+    def _build_options(self):
+        r = self.rnd
+        near = [k for k in self.CONFUSE.get(self.answer, []) if k in self.POOL]
+        r.shuffle(near)
+        picks = near[:3]
+        rest = [k for k in self.POOL if k != self.answer and k not in picks]
+        while len(picks) < 3:
+            picks.append(rest.pop(r.randrange(len(rest))))
+        opts = picks + [self.answer]
+        r.shuffle(opts)
+        self.options = opts
+        self.opt_box.clear_widgets()
+        for fid in opts:
+            btn = RoundedButton(fault_engine.FAULT_BY_ID[fid]["name"], COLOR_ACCENT, outline=True)
+            btn.bind(on_release=lambda i, k=fid: self.pick(k))
+            self.opt_box.add_widget(btn)
+
+    # -- evidence ------------------------------------------------------------
+    def _set_unit(self, k):
+        self.st.unit = k
+        self._compute()
+
+    def _compute(self):
+        try:
+            self.res = fault_engine.compute(self.st)
+        except Exception as exc:
+            self.read_lbl.text = "[color=%s]Could not build this signal: %s[/color]" % (TH.DANGER_HEX, exc)
+            return
+        self._draw()
+
+    def _draw(self):
+        r, st = self.res, self.st
+        full = r.wave
+        want = int(round(st.wf_rev * r.fs / r.f1)) if (st.wf_rev > 0 and r.f1 > 0) else len(full)
+        n = max(32, min(len(full), want))
+        wr = fault_engine.Result()
+        wr.wave = full[:n]
+        wr.t_rec = n / r.fs
+        wr.env = r.env
+        wr.marks = r.marks
+        wr.ctx = r.ctx
+        wr.df, wr.nb, wr.mag = r.df, r.nb, r.mag
+        self.wave_chart.set_data(wr, wr.t_rec)
+        unit_w = fault_engine.UNIT_WAVE[st.unit]
+        self.wave_meta.text = "TIME WAVEFORM - %.1f rev, %.0f ms - %s" % (
+            wr.t_rec * r.f1, wr.t_rec * 1000, unit_w)
+        # frequency markers would name the answer, so they appear only once
+        # you have answered
+        self.spec_chart.set_data(r, st.fmax, show_bands=False, show_marks=self.done)
+        self.spec_meta.text = "SPECTRUM - 0 to %s Hz, %d lines - %s" % (
+            "%g" % st.fmax, st.lines, fault_engine.UNIT_SPEC[st.unit])
+        self.read_lbl.text = "Overall %.2f %s RMS    Crest factor %.1f" % (
+            r.overall, fault_engine.UNIT_LABEL[st.unit], r.crest)
+
+    # -- answering -----------------------------------------------------------
+    def pick(self, fid):
+        if self.done:
+            return
+        self.done = True
+        self.played += 1
+        right = fid == self.answer
+        if right:
+            self.score += 1
+            self.streak += 1
+        else:
+            self.streak = 0
+        f = fault_engine.FAULT_BY_ID[self.answer]
+        # recolour the options: the answer green, a wrong pick red
+        self.opt_box.clear_widgets()
+        for k in self.options:
+            name = fault_engine.FAULT_BY_ID[k]["name"]
+            if k == self.answer:
+                btn = RoundedButton(name + "  - correct", TH.GOOD)
+            elif k == fid:
+                btn = RoundedButton(name + "  - your answer", TH.DANGER)
+            else:
+                btn = RoundedButton(name, COLOR_ACCENT, outline=True)
+            # left enabled so the colours stay full strength (a disabled
+            # button is greyed out); pick() ignores taps once answered
+            self.opt_box.add_widget(btn)
+        self._v_col.rgba = TH.soft(TH.GOOD if right else TH.DANGER, 0.14)
+        head = "Right - %s" % f["name"] if right else "Not this time - it was %s" % f["name"]
+        self.v_title.text = "[b]%s[/b]" % head
+        look = "\n".join("-  " + x for x in f["look"])
+        self.v_body.text = ("[b]Waveform:[/b] %s\n\n[b]What gives it away:[/b]\n%s\n\n%s"
+                            % (f["wave"], look, f["note"]))
+        self.col.add_widget(self.verdict)
+        self.col.add_widget(self.next_btn)
+        self._show_machine()
+        self._draw()                      # markers now on, to check yourself
+        Clock.schedule_once(lambda dt: self.scroll.scroll_to(self.verdict, padding=dp(40)), 0.05)
+
+
 MENU_SUBTITLE = "Interactive teaching tools"
 
 MENU = [
@@ -4984,11 +5233,13 @@ MENU = [
      COLOR_ACCENT),
     ("bearing", "Bearing Defect Lab", "Outer, inner, ball, cage: stages, spectrum and envelope",
      COLOR_ACCENT),
+    ("mystery", "Mystery Machine", "Quiz: diagnose a hidden fault from its waveform and spectrum",
+     COLOR_ACCENT),
 ]
 
 # line icon for each card (theme.draw_icon names; an unknown name draws a dot)
 MENU_ICONS = {"balance": "rotor", "fault": "pulse", "orbit": "orbit", "resonance": "turbine",
-              "phase": "align", "waveform": "wave", "bearing": "bearing"}
+              "phase": "align", "waveform": "wave", "bearing": "bearing", "mystery": "book"}
 
 
 class MenuScreen(Screen):
@@ -5032,7 +5283,7 @@ class MenuScreen(Screen):
 
 SCREENS = {"balance": BalanceDemoScreen, "fault": FaultSignatureScreen, "orbit": OrbitScreen,
            "resonance": ResonanceScreen, "phase": PhaseSurveyScreen, "waveform": WaveformScreen,
-           "bearing": BearingLabScreen}
+           "bearing": BearingLabScreen, "mystery": MysteryScreen}
 
 
 class RootWidget(BoxLayout):
@@ -5078,10 +5329,10 @@ class RootWidget(BoxLayout):
         self.title.bind(text=lambda *a: self._sync_bar())
         self.subtitle.bind(text=lambda *a: self._sync_bar())
 
-        self.sm = ScreenManager(transition=NoTransition())
+        self.sm = TH.NavManager()
         self.sm.add_widget(MenuScreen(on_pick=self.open_tool))
         # sub-tools are built the first time they are opened, so the
-        # Simulation menu appears without waiting for all six
+        # Simulation menu appears without waiting for all of them
         self._pending = None
         self.add_widget(self.sm)
 

@@ -447,3 +447,43 @@ def section_label(text, color=None):
     lbl = Label(text=text.upper(), bold=True, font_size=FS_CAPTION, color=color or TEXT_3,
                 halign="left", valign="middle", size_hint_y=None, height=dp(24))
     return fit_label(lbl)
+
+
+# ----------------------------------------------------------------------------
+# Navigation motion
+# ----------------------------------------------------------------------------
+from kivy.animation import AnimationTransition as _AT
+from kivy.uix.screenmanager import ScreenManager as _SM, SlideTransition as _Slide
+
+NAV_DURATION = 0.22
+
+
+class EaseSlide(_Slide):
+    """A slide that starts quick and settles gently (ease-out cubic),
+    instead of Kivy's constant-speed slide."""
+
+    def on_progress(self, progression):
+        super().on_progress(_AT.out_cubic(progression))
+
+
+class NavManager(_SM):
+    """ScreenManager with one consistent motion for the whole app: going
+    deeper slides the new screen in from the right; going back (to a screen
+    that was opened earlier, e.g. a menu or Home) slides it in from the left.
+    Screens are RelativeLayouts, so a slide only moves them - cheap even on
+    screens full of charts."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("transition", EaseSlide(duration=NAV_DURATION))
+        super().__init__(**kwargs)
+
+    def on_current(self, instance, value):
+        old = self.current_screen
+        if value is not None and old is not None and isinstance(self.transition, _Slide):
+            names = self.screen_names
+            try:
+                back = names.index(value) < names.index(old.name)
+            except ValueError:
+                back = False
+            self.transition.direction = "right" if back else "left"
+        super().on_current(instance, value)

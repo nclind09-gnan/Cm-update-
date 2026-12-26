@@ -49,7 +49,7 @@ CARD_SPECS = [
     ("laser", "Laser Align", "Foot corrections, soft foot, tolerances", T.ACCENTS["laser"], "align", "field"),
     ("basics", "Basics", "14 topics", T.ACCENTS["basics"], "book", "learn"),
     ("turbo", "Turbo", "32 insights", T.ACCENTS["turbo"], "turbine", "learn"),
-    ("sim", "Simulation", "6 labs", T.ACCENTS["sim"], "wave", "learn"),
+    ("sim", "Simulation", "8 labs", T.ACCENTS["sim"], "wave", "learn"),
 ]
 
 TOOL_TITLES = {"cmdx": "CM/DX", "rotor": "Rotor Balance", "bearing": "Bearing Freq",
@@ -358,7 +358,7 @@ class CMToolkitApp(App):
     def build(self):
         Window.clearcolor = TAB_BG["home"]
 
-        self.sm = ScreenManager(transition=FadeTransition(duration=0.12))
+        self.sm = T.NavManager()
         self.sm.add_widget(HomeScreen(on_pick=self.switch))
         self.sm.add_widget(LoadingScreen())
 
