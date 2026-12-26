@@ -378,7 +378,7 @@ class RootWidget(BoxLayout):
             self._bg = Rectangle(pos=self.pos, size=self.size)
         self.bind(pos=self._redraw, size=self._redraw)
 
-        self.sm = ScreenManager(transition=NoTransition())
+        self.sm = T.NavManager()
         self.sm.add_widget(CalcScreen())
         self.sm.add_widget(SoftFootScreen())
         self.sm.add_widget(GuideScreen())

@@ -862,7 +862,7 @@ class TurboApp(App):
         except Exception:
             pass
         root = BoxLayout(orientation="vertical")
-        sm = ScreenManager(transition=NoTransition())
+        sm = T.NavManager()
         screen = TurboInsightsScreen(name="turbo_insights")
         sm.add_widget(screen)
         root.add_widget(sm)

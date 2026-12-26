@@ -1012,7 +1012,7 @@ class ComponentsScreen(Screen):
             return
         self._built = True
 
-        self.sm = ScreenManager(transition=NoTransition())
+        self.sm = T.NavManager()
         self.sm.add_widget(self._build_component_list())
         for comp_name, subtitle, faults in COMPONENTS:
             self.sm.add_widget(self._build_fault_list(comp_name, faults))
@@ -1395,7 +1395,7 @@ class RootWidget(BoxLayout):
                   size=lambda w, v: setattr(self._root_bg, "size", v))
 
         self._bar = None
-        self.sm = ScreenManager(transition=NoTransition())
+        self.sm = T.NavManager()
         self.menu = MenuScreen(on_pick=self.enter)
         self.sm.add_widget(self.menu)
         self.sm.add_widget(WizardScreen(name="wizard"))

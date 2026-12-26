@@ -752,7 +752,7 @@ class BalanceApp(App):
             set_bar(None, TAB_SUBTITLES.get(self.sm.current, ""))
         root.bind_bar = bind_bar
 
-        self.sm = ScreenManager(transition=NoTransition())
+        self.sm = T.NavManager()
         self.sm.add_widget(self._make_screen("single", self._build_single_tab()))
         self.sm.add_widget(self._make_screen("two", self._build_two_plane_tab()))
         self.sm.add_widget(self._make_screen("trial", self._build_trial_tab()))

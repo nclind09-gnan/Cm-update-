@@ -57,6 +57,13 @@ CH_NAMES = {
 }
 CH_ORDER = ["FTF", "BSF", "BPFI", "BPFO"]
 
+
+def catalog_bsf(row):
+    """Ball spin frequency from a catalogue row. The catalogue's ball column
+    is the ball-defect rate, 2 x BSF (a damaged ball hits both races once
+    per spin), so halve it: SKF 6205: 4.65 / 2 = 2.33 (geometry gives 2.36)."""
+    return (row[3] or 0.0) / 2.0
+
 ISO_ZONES = {
     "I":   {"title": "Class I \u2014 Small machines (\u226415 kW)", "bounds": (0.71, 1.8, 4.5)},
     "II":  {"title": "Class II \u2014 Medium machines (15\u201375 kW)", "bounds": (1.12, 2.8, 7.1)},
@@ -371,9 +378,10 @@ class CatalogTab(BoxLayout):
         self.app.set_selection({
             "source": "catalog",
             "brand": brand, "model": row[0],
-            # catalogue rows are [model, BPFI, BPFO, BSF, FTF, balls]:
-            # inner-race pass rate is always the higher of the two
-            "BPFI": row[1], "BPFO": row[2], "BSF": row[3], "FTF": row[4],
+            # catalogue rows are [model, BPFI, BPFO, 2xBSF, FTF, balls]:
+            # inner-race pass rate is always the higher of the two, and the
+            # catalogue's ball column is the ball-defect rate 2 x BSF
+            "BPFI": row[1], "BPFO": row[2], "BSF": catalog_bsf(row), "FTF": row[4],
         })
 
 
@@ -686,11 +694,14 @@ class RootUI(BoxLayout):
 
         note = Label(
             text=("BPFO/BPFI/BSF/FTF are multiples of shaft running speed. "
-                  "Hz = order \u00d7 (RPM \u00f7 60). CPM = order \u00d7 RPM."),
-            color=MUTED, font_size=T.FS_CAPTION, size_hint_y=None, height=dp(56),
+                  "Hz = order \u00d7 (RPM \u00f7 60). CPM = order \u00d7 RPM. "
+                  "A ball defect usually shows at 2\u00d7BSF (it strikes both races "
+                  "each spin), so look at the 2nd BSF harmonic too."),
+            color=MUTED, font_size=T.FS_CAPTION, size_hint_y=None, height=dp(80),
             halign="left", valign="top",
         )
-        note.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
+        note.bind(width=lambda w, *_: setattr(w, "text_size", (w.width, None)),
+                  texture_size=lambda w, ts: setattr(w, "height", ts[1] + dp(8)))
         holder.add_widget(note)
 
     def set_unit(self, unit):
@@ -812,7 +823,7 @@ class BearingScopeApp(App):
             self.set_selection({
                 "source": "catalog", "brand": "SKF", "model": default_row[0],
                 "BPFI": default_row[1], "BPFO": default_row[2],
-                "BSF": default_row[3], "FTF": default_row[4],
+                "BSF": catalog_bsf(default_row), "FTF": default_row[4],
             })
         return self.ui
 
