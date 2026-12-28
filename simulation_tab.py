@@ -49,7 +49,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.screenmanager import ScreenManager, Screen, NoTransition
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.slider import Slider
+from kivy.uix.slider import Slider as _KivySlider  # noqa: F401 (see TH.FieldSlider)
 from kivy.uix.spinner import Spinner
 from kivy.uix.widget import Widget
 
@@ -268,7 +268,7 @@ class SliderField(BoxLayout):
     def __init__(self, label_text, value, vmin, vmax, on_change,
                  fmt="{:.2f}", wrap=False, **kwargs):
         super().__init__(orientation="vertical", size_hint_y=None,
-                         height=dp(98), spacing=dp(2), **kwargs)
+                         height=dp(102), spacing=dp(2), **kwargs)
         self._on_change = on_change
         self._fmt = fmt
         self._wrap = wrap          # True for angles: 0-360 wrap-around
@@ -291,9 +291,8 @@ class SliderField(BoxLayout):
         top.add_widget(self.field)
         self.add_widget(top)
 
-        self.slider = Slider(min=vmin, max=vmax, value=value,
-                             size_hint_y=None, height=dp(40),
-                             cursor_size=(dp(26), dp(26)))
+        self.slider = TH.FieldSlider(min=vmin, max=vmax, value=value,
+                                     size_hint_y=None, height=dp(44))
         self.slider.bind(value=self._on_slide)
         self.add_widget(self.slider)
 
@@ -420,7 +419,7 @@ class BalanceDemoScreen(Screen):
         root.add_widget(self.legend)
 
         # --- scrolling controls ------------------------------------------
-        scroll = ScrollView()
+        scroll = TH.SmartScroll()
         form = GridLayout(cols=1, spacing=dp(12), size_hint_y=None,
                           padding=(dp(12), dp(6), dp(12), dp(24)))
         form.bind(minimum_height=form.setter("height"))
@@ -891,7 +890,7 @@ class LazySlider(BoxLayout):
     def __init__(self, label_text, value, vmin, vmax, step, fmt, on_change,
                  on_live=None, **kwargs):
         super().__init__(orientation="vertical", size_hint_y=None,
-                         height=dp(56), spacing=dp(0), **kwargs)
+                         height=dp(64), spacing=dp(0), **kwargs)
         self._fmt = fmt
         self._on_change = on_change
         self._on_live = on_live      # optional: cheap update on every move
@@ -906,9 +905,8 @@ class LazySlider(BoxLayout):
         row.add_widget(self.lbl)
         row.add_widget(self.val)
         self.add_widget(row)
-        self.slider = Slider(min=vmin, max=vmax, value=value, step=step,
-                             size_hint_y=None, height=dp(32),
-                             cursor_size=(dp(22), dp(22)))
+        self.slider = TH.FieldSlider(min=vmin, max=vmax, value=value, step=step,
+                                     size_hint_y=None, height=dp(44))
         self.slider.bind(value=self._live)
         self.slider.bind(on_touch_up=self._release)
         self.add_widget(self.slider)
@@ -1050,7 +1048,7 @@ class FaultSignatureScreen(Screen):
         self._pending = None
 
         root = BoxLayout(orientation="vertical")
-        scroll = ScrollView(do_scroll_x=False)
+        scroll = TH.SmartScroll(do_scroll_x=False)
         self.col = BoxLayout(orientation="vertical", size_hint_y=None,
                              padding=[dp(12), dp(10)], spacing=dp(10))
         self.col.bind(minimum_height=self.col.setter("height"))
@@ -1095,7 +1093,7 @@ class FaultSignatureScreen(Screen):
         buttons would push the charts off a phone screen, and the whole point
         is to watch the trace change as you move between faults."""
         self._head("FAULT")
-        strip = ScrollView(size_hint=(1, None), height=dp(42),
+        strip = TH.SmartScroll(size_hint=(1, None), height=dp(42),
                            do_scroll_y=False, do_scroll_x=True,
                            bar_width=0)
         row = BoxLayout(orientation="horizontal", size_hint_x=None,
@@ -2341,7 +2339,7 @@ class _ToolScreen(Screen):
         self.bind(pos=lambda w, v: setattr(w._bg, "pos", (0, 0)),
                   size=lambda w, v: setattr(w._bg, "size", v))
         self._pending = None
-        scroll = ScrollView(do_scroll_x=False)
+        scroll = TH.SmartScroll(do_scroll_x=False)
         self.col = BoxLayout(orientation="vertical", size_hint_y=None,
                              padding=[dp(12), dp(10)], spacing=dp(10))
         self.col.bind(minimum_height=self.col.setter("height"))
@@ -5256,7 +5254,7 @@ class MenuScreen(Screen):
         self.bind(pos=lambda w, v: setattr(w._bg, "pos", (0, 0)),
                   size=lambda w, v: setattr(w._bg, "size", v))
 
-        scroll = ScrollView(do_scroll_x=False)
+        scroll = TH.SmartScroll(do_scroll_x=False)
         col = BoxLayout(orientation="vertical", size_hint_y=None,
                         padding=[dp(14), dp(14)], spacing=dp(12))
         col.bind(minimum_height=col.setter("height"))
