@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   sanity-check:
     runs-on: ubuntu-22.04
@@ -90,3 +93,19 @@ jobs:
         with:
           name: cm-toolkit-apk
           path: bin/*.apk
+
+      # a Releases page gives a plain download link that works in a phone browser
+      - name: Copy the APK to a fixed name
+        run: cp "$(ls -t bin/*.apk | head -1)" bin/cmtoolkit.apk
+
+      - name: Put the APK on the Releases page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: CM Toolkit - latest APK
+          prerelease: false
+          make_latest: true
+          body: |
+            Latest CM Toolkit build (${{ github.run_number }}, ${{ github.ref_name }} ${{ github.sha }}).
+            Download cmtoolkit.apk below and install it. Each new build replaces this file.
+          files: bin/cmtoolkit.apk
