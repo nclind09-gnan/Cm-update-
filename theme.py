@@ -487,3 +487,73 @@ class NavManager(_SM):
                 back = False
             self.transition.direction = "right" if back else "left"
         super().on_current(instance, value)
+
+
+# ----------------------------------------------------------------------------
+# Sliders that answer the first touch
+# ----------------------------------------------------------------------------
+import os as _os
+from kivy.uix.scrollview import ScrollView as _ScrollView
+from kivy.uix.slider import Slider as _Slider
+
+_HERE = _os.path.dirname(_os.path.abspath(__file__))
+
+
+def _asset(name):
+    p = _os.path.join(_HERE, name)
+    return p if _os.path.exists(p) else None
+
+
+class FieldSlider(_Slider):
+    """The app's slider: a large thumb (white ring, accent centre, soft
+    shadow) that is easy to see under a finger, a flat track with the
+    filled part in the accent colour, and at least a 44 dp touch band."""
+
+    def __init__(self, accent=None, **kwargs):
+        accent = accent or ACCENTS["sim"]
+        kwargs["cursor_size"] = (dp(38), dp(38))
+        kwargs.setdefault("padding", dp(19))
+        if kwargs.get("height", dp(44)) < dp(44):
+            kwargs["height"] = dp(44)
+        super().__init__(**kwargs)
+        thumb, off, track = (_asset("slider_thumb.png"), _asset("slider_thumb_disabled.png"),
+                             _asset("slider_track.png"))
+        if thumb:
+            self.cursor_image = thumb
+            self.cursor_disabled_image = off or thumb
+        if track:
+            self.background_horizontal = track
+            self.background_disabled_horizontal = track
+            self.border_horizontal = (0, 6, 0, 6)
+            self.background_width = dp(6)
+        self.value_track = True
+        self.value_track_color = accent
+        self.value_track_width = dp(2.2)
+
+
+class SmartScroll(_ScrollView):
+    """A ScrollView that hands a touch straight to a slider under it.
+
+    Kivy's ScrollView holds every new touch for a moment to decide whether
+    it is a scroll. A quick sideways drag on a slider inside it was often
+    taken as a (blocked) scroll and thrown away, so a slider needed two or
+    three tries. A touch that lands on a slider now goes to the slider at
+    once; everywhere else scrolls as before."""
+
+    def _slider_at(self, touch):
+        # touch.pos is in this ScrollView's parent space; go via window
+        # coordinates so screens nested in RelativeLayouts match too
+        wx, wy = self.to_window(*touch.pos)
+        for w in self.walk(restrict=True):
+            if isinstance(w, _Slider) and not w.disabled and w.get_root_window() is not None:
+                x, y = w.to_widget(wx, wy)
+                if w.collide_point(x, y):
+                    return True
+        return False
+
+    def on_touch_down(self, touch):
+        if (self.collide_point(*touch.pos) and not touch.is_mouse_scrolling
+                and self._slider_at(touch)):
+            touch.ud[self._get_uid("svavoid")] = True
+            return self.simulate_touch_down(touch)
+        return super().on_touch_down(touch)
